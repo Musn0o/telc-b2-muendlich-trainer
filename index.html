@@ -1,0 +1,307 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Telc B2 Mündlich Trainer</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="app-header">
+    <div class="wrap header-row">
+      <div>
+        <h1>Telc B2 Mündlich Trainer</h1>
+        <p class="subtitle">Teil 1: Erfahrungen · Teil 2: Diskussion · Teil 3: Gemeinsam planen</p>
+      </div>
+      <nav class="tabs" aria-label="Prüfungsteile">
+        <button id="tab-t1" class="tab active" type="button" aria-pressed="true">Teil 1</button>
+        <button id="tab-t2" class="tab" type="button" aria-pressed="false">Teil 2</button>
+        <button id="tab-t3" class="tab" type="button" aria-pressed="false">Teil 3</button>
+        <button id="tab-progress" class="tab" type="button" aria-pressed="false">Fortschritt</button>
+      </nav>
+    </div>
+  </header>
+
+  <main class="wrap">
+    <!-- ===== Teil 1: Themenliste ===== -->
+    <section id="view-t1-list">
+      <div class="card">
+        <h2>Teil 1 · Meine Themen</h2>
+        <p class="hint">Die sieben Start-Themen sind typische Telc-B2-Themen. Du kannst sie umbenennen, löschen und eigene Themen hinzufügen.</p>
+        <form id="add-form" class="add-form" autocomplete="off">
+          <label class="sr-only" for="new-topic">Neues Thema</label>
+          <input id="new-topic" type="text" maxlength="120" required placeholder="Neues Thema, z. B. „Fremdsprachen lernen“">
+          <button type="submit" class="btn primary">Hinzufügen</button>
+        </form>
+        <ul id="topic-list" class="topic-list"></ul>
+      </div>
+    </section>
+
+    <!-- ===== Teil 1: Übungsansicht ===== -->
+    <section id="view-t1-practice" hidden>
+      <button id="back-btn" class="btn ghost" type="button">← Zur Themenliste</button>
+
+      <div class="card practice-head">
+        <p class="eyebrow">Teil 1 · Über Erfahrungen sprechen</p>
+        <h2 id="practice-title"></h2>
+        <p id="practice-meta" class="hint"></p>
+      </div>
+
+      <div class="grid">
+        <div class="card timer-card">
+          <h3>Zeit: 1,5 Minuten</h3>
+          <div id="timer-display" class="timer-display" aria-live="off">01:30</div>
+          <div class="timer-bar"><div id="timer-fill"></div></div>
+          <p id="timer-status" class="hint" role="status">Bereit.</p>
+          <div class="row">
+            <button id="timer-toggle" class="btn primary" type="button">Start</button>
+            <button id="timer-reset" class="btn" type="button">Zurücksetzen</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <h3>Notizen</h3>
+          <p class="hint">Stichpunkte für deinen Vortrag. Sie werden automatisch gespeichert.</p>
+          <textarea id="notes" rows="8" placeholder="Einleitung · Erfahrung · Beispiel · Vor- und Nachteile · Schluss"></textarea>
+          <p id="notes-status" class="hint" role="status"></p>
+        </div>
+      </div>
+
+      <div class="card">
+        <h3>Aufnahme</h3>
+        <p class="hint">Nimm deinen Vortrag auf und höre ihn dir danach an. Die Aufnahme wird nur in diesem Browser gespeichert und ist nicht in der Exportdatei.</p>
+        <div id="rec-t1" class="recorder"></div>
+      </div>
+
+      <div class="card">
+        <h3>Redemittel</h3>
+        <p class="hint">Nützliche Sätze für Teil 1. Lies sie einmal laut, bevor du startest.</p>
+        <div id="redemittel" class="redemittel"></div>
+      </div>
+
+      <div class="card">
+        <h3>Selbstcheck</h3>
+        <p class="hint">Hake ab, was du in deinem Vortrag erreicht hast.</p>
+        <ul id="checks" class="checks"></ul>
+        <p id="check-summary" class="hint"></p>
+      </div>
+
+      <div class="card">
+        <h3>Meine Modellantwort</h3>
+        <p class="hint">Schreib hier deine eigene Musterlösung zu diesem Thema. Du kannst sie vor dem Üben lesen oder nach dem Üben mit deinem Vortrag vergleichen.</p>
+        <textarea id="model" rows="10" placeholder="Meine Modellantwort zu diesem Thema …"></textarea>
+      </div>
+    </section>
+
+    <!-- ===== Teil 2: Textliste ===== -->
+    <section id="view-t2-list" hidden>
+      <div class="card">
+        <h2>Teil 2 · Diskussion</h2>
+        <p class="hint">66 Texte im Stil der Telc-B2-Prüfung. Lies den Text, sage etwa 1 Minute deine Meinung und diskutiere dann etwa 5 Minuten mit deinem Partner. Zu jedem Text gibt es eine Modellantwort. Du kannst die Texte bearbeiten und eigene Texte hinzufügen.</p>
+        <button id="toggle-add-text" class="btn add-toggle" type="button" aria-expanded="false" aria-controls="add-text-form">Neuen Text hinzufügen</button>
+        <form id="add-text-form" class="add-text-form" autocomplete="off" hidden>
+          <label class="sr-only" for="new-text-title">Titel des neuen Textes</label>
+          <input id="new-text-title" type="text" maxlength="120" required placeholder="Titel, z. B. „Tempolimit auf Autobahnen“">
+          <label class="sr-only" for="new-text-body">Text</label>
+          <textarea id="new-text-body" rows="6" required placeholder="Schreib hier den kurzen Text zu dem Thema …"></textarea>
+          <div class="row">
+            <button type="submit" class="btn primary">Text speichern</button>
+          </div>
+        </form>
+        <div id="text-list" class="text-list"></div>
+      </div>
+    </section>
+
+    <!-- ===== Teil 2: Übungsansicht ===== -->
+    <section id="view-t2-practice" hidden>
+      <button id="t2-back-btn" class="btn ghost" type="button">← Zu den Texten</button>
+
+      <div class="card practice-head">
+        <p class="eyebrow">Teil 2 · Diskussion</p>
+        <h2 id="t2-title"></h2>
+      </div>
+
+      <div class="card">
+        <h3>Lesetext</h3>
+        <p class="hint">Lies den Text aufmerksam. Danach sagst du 1 Minute deine Meinung und diskutierst 5 Minuten mit deinem Partner.</p>
+        <div id="t2-text" class="exam-text"></div>
+      </div>
+
+      <div class="grid grid-2">
+        <div class="card timer-card">
+          <h3>Meinung: 1 Minute</h3>
+          <div id="t2-opinion-display" class="timer-display" aria-live="off">01:00</div>
+          <div class="timer-bar"><div id="t2-opinion-fill"></div></div>
+          <p id="t2-opinion-status" class="hint" role="status">Bereit.</p>
+          <div class="row">
+            <button id="t2-opinion-toggle" class="btn primary" type="button">Start</button>
+            <button id="t2-opinion-reset" class="btn" type="button">Zurücksetzen</button>
+          </div>
+        </div>
+
+        <div class="card timer-card">
+          <h3>Diskussion: 5 Minuten</h3>
+          <div id="t2-discussion-display" class="timer-display" aria-live="off">05:00</div>
+          <div class="timer-bar"><div id="t2-discussion-fill"></div></div>
+          <p id="t2-discussion-status" class="hint" role="status">Bereit.</p>
+          <div class="row">
+            <button id="t2-discussion-toggle" class="btn primary" type="button">Start</button>
+            <button id="t2-discussion-reset" class="btn" type="button">Zurücksetzen</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <h3>Aufnahme</h3>
+        <p class="hint">Nimm deine Meinung und die Diskussion auf und höre sie dir danach an. Die Aufnahme wird nur in diesem Browser gespeichert und ist nicht in der Exportdatei.</p>
+        <div id="rec-t2" class="recorder"></div>
+      </div>
+
+      <div class="card">
+        <h3>Phrase cards</h3>
+        <p class="hint">Redemittel für Meinung, Widerspruch und Diskussion.</p>
+        <div id="t2-phrases" class="phrase-cards"></div>
+      </div>
+
+      <div class="card">
+        <h3>Modellantwort</h3>
+        <p class="hint">Beispielantwort für diesen Text. Lies sie vor dem Üben oder vergleiche sie danach mit deiner Meinung. Du kannst sie bearbeiten; sie wird automatisch gespeichert.</p>
+        <textarea id="t2-model" rows="14" placeholder="Noch keine Modellantwort."></textarea>
+      </div>
+    </section>
+
+    <!-- ===== Teil 3: Aufgabenliste ===== -->
+    <section id="view-t3-list" hidden>
+      <div class="card">
+        <h2>Teil 3 · Gemeinsam etwas planen</h2>
+        <p class="hint">66 Planungsaufgaben im Stil der Telc-B2-Prüfung. Lest die Aufgabe und plant dann etwa 5 Minuten gemeinsam: Macht Vorschläge, reagiert aufeinander und einigt euch am Ende. Zu jeder Aufgabe gibt es eine Modellantwort. Du kannst die Aufgaben bearbeiten und eigene hinzufügen.</p>
+        <button id="toggle-add-task" class="btn add-toggle" type="button" aria-expanded="false" aria-controls="add-task-form">Neue Aufgabe hinzufügen</button>
+        <form id="add-task-form" class="add-text-form" autocomplete="off" hidden>
+          <label class="sr-only" for="new-task-title">Titel der neuen Aufgabe</label>
+          <input id="new-task-title" type="text" maxlength="120" required placeholder="Titel, z. B. „Sommerfest im Garten“">
+          <label class="sr-only" for="new-task-body">Aufgabe</label>
+          <textarea id="new-task-body" rows="7" required placeholder="Situation und Punkte, z. B.&#10;Sie möchten … organisieren.&#10;&#10;Sprechen Sie über folgende Punkte:&#10;– Wann?&#10;– Wo?"></textarea>
+          <div class="row">
+            <button type="submit" class="btn primary">Aufgabe speichern</button>
+          </div>
+        </form>
+        <div id="task-list" class="text-list"></div>
+      </div>
+    </section>
+
+    <!-- ===== Teil 3: Übungsansicht ===== -->
+    <section id="view-t3-practice" hidden>
+      <button id="t3-back-btn" class="btn ghost" type="button">← Zu den Aufgaben</button>
+
+      <div class="card practice-head">
+        <p class="eyebrow">Teil 3 · Gemeinsam etwas planen</p>
+        <h2 id="t3-title"></h2>
+      </div>
+
+      <div class="grid">
+        <div class="card timer-card">
+          <h3>Zeit: 5 Minuten</h3>
+          <div id="t3-timer-display" class="timer-display" aria-live="off">05:00</div>
+          <div class="timer-bar"><div id="t3-timer-fill"></div></div>
+          <p id="t3-timer-status" class="hint" role="status">Bereit.</p>
+          <div class="row">
+            <button id="t3-timer-toggle" class="btn primary" type="button">Start</button>
+            <button id="t3-timer-reset" class="btn" type="button">Zurücksetzen</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <h3>Aufgabe</h3>
+          <p class="hint">Lest die Aufgabe gemeinsam. Macht Vorschläge, reagiert aufeinander und einigt euch am Ende auf einen Plan.</p>
+          <div id="t3-task" class="exam-text"></div>
+        </div>
+      </div>
+
+      <div class="card">
+        <h3>Aufnahme</h3>
+        <p class="hint">Nimm eure Planung auf und höre sie dir danach an. Die Aufnahme wird nur in diesem Browser gespeichert und ist nicht in der Exportdatei.</p>
+        <div id="rec-t3" class="recorder"></div>
+      </div>
+
+      <div class="card">
+        <h3>Phrase cards</h3>
+        <p class="hint">Redemittel für Vorschläge, Reaktionen und Einigung.</p>
+        <div id="t3-phrases" class="phrase-cards"></div>
+      </div>
+
+      <div class="card">
+        <h3>Modellantwort</h3>
+        <p class="hint">Beispielgespräch für diese Aufgabe. Lest es vor dem Üben oder vergleicht es danach mit eurem Plan. Du kannst es bearbeiten; es wird automatisch gespeichert.</p>
+        <textarea id="t3-model" rows="14" placeholder="Noch keine Modellantwort."></textarea>
+      </div>
+    </section>
+
+    <!-- ===== Vorbereitung (20 Minuten, vor Teil 1, 2 und 3) ===== -->
+    <section id="view-prep" hidden>
+      <button id="prep-back-btn" class="btn ghost" type="button">← Zurück zur Liste</button>
+
+      <div class="card practice-head">
+        <p class="eyebrow">Vorbereitung · 20 Minuten</p>
+        <h2 id="prep-title"></h2>
+        <p id="prep-meta" class="hint"></p>
+      </div>
+
+      <div class="grid">
+        <div class="card timer-card">
+          <h3>Zeit: 20 Minuten</h3>
+          <div id="prep-timer-display" class="timer-display" aria-live="off">20:00</div>
+          <div class="timer-bar"><div id="prep-timer-fill"></div></div>
+          <p id="prep-timer-status" class="hint" role="status">Bereit.</p>
+          <div class="row">
+            <button id="prep-timer-toggle" class="btn primary" type="button">Start</button>
+            <button id="prep-timer-reset" class="btn" type="button">Zurücksetzen</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <h3>Aufgabe</h3>
+          <p class="hint">Lies die Aufgabe. Plane deinen Vortrag, deine Meinung oder euren Plan und notiere Stichpunkte in „Mein Plan“.</p>
+          <div id="prep-task" class="exam-text"></div>
+        </div>
+      </div>
+
+      <div class="card">
+        <h3>Mein Plan</h3>
+        <p class="hint">Deine Stichpunkte für die Vorbereitung. Sie werden automatisch gespeichert und bleiben bei diesem Eintrag.</p>
+        <textarea id="prep-notes" rows="8" placeholder="Stichpunkte für deinen Vortrag, deine Argumente oder euren Plan …"></textarea>
+        <p id="prep-notes-status" class="hint" role="status"></p>
+      </div>
+
+      <div class="row prep-actions">
+        <button id="prep-continue" class="btn primary" type="button">Weiter</button>
+      </div>
+    </section>
+
+    <!-- ===== Fortschritt ===== -->
+    <section id="view-progress" hidden>
+      <div class="card">
+        <h2>Fortschritt</h2>
+        <p class="hint">Hier siehst du, welche Themen, Texte und Aufgaben du geübt hast und wann. Ein Eintrag zählt als geübt, sobald du seine Übungsansicht öffnest. Der Fortschritt wird in diesem Browser gespeichert.</p>
+        <div id="progress-list"></div>
+      </div>
+    </section>
+
+    <!-- ===== Daten (in allen Listen sichtbar) ===== -->
+    <div id="data-card" class="card">
+      <h2>Daten speichern</h2>
+      <p class="hint">Notizen, Modellantworten, Selbstcheck, Texte, Aufgaben und Fortschritt werden in diesem Browser gespeichert und bleiben offline verfügbar. Exportiere sie als Datei, um ein Backup zu haben oder sie auf ein anderes Gerät zu kopieren. Audio-Aufnahmen bleiben auf diesem Gerät und sind nicht in der Exportdatei.</p>
+      <div class="row">
+        <button id="export-btn" class="btn" type="button">Als Datei exportieren</button>
+        <label class="btn file-btn">
+          Datei importieren
+          <input id="import-input" type="file" accept="application/json,.json" hidden>
+        </label>
+        <button id="reset-btn" class="btn danger" type="button">Beispieldaten wiederherstellen</button>
+      </div>
+      <p id="data-msg" class="hint" role="status"></p>
+    </div>
+  </main>
+
+  <script src="app.js"></script>
+</body>
+</html>

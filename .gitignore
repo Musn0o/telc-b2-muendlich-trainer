@@ -1,0 +1,19 @@
+# OS / editor
+.DS_Store
+Thumbs.db
+*.swp
+
+# Freebuff local state
+.freebuff/
+
+# Python
+__pycache__/
+*.pyc
+
+# Android / Gradle build output and machine-specific files
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+*.iml
+.idea/
