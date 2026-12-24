@@ -11,6 +11,9 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Environment;
 import android.provider.MediaStore;
+import android.speech.tts.TextToSpeech;
+import android.speech.tts.UtteranceProgressListener;
+import android.speech.tts.Voice;
 import android.util.Base64;
 import android.webkit.DownloadListener;
 import android.webkit.JavascriptInterface;
@@ -30,6 +33,12 @@ import java.io.File;
 import java.io.FileOutputStream;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Comparator;
+import java.util.List;
+import java.util.Locale;
+import java.util.Set;
 
 public class MainActivity extends Activity {
     private static final int AUDIO_PERMISSION_REQUEST = 1001;
@@ -40,6 +49,16 @@ public class MainActivity extends Activity {
     private WebView webView;
     private PermissionRequest pendingAudioRequest;
     private ValueCallback<Uri[]> pendingFileCallback;
+
+    // German Text-to-Speech for the model answers (two voices for A and B).
+    private TextToSpeech tts;
+    private final Object ttsLock = new Object();
+    private boolean ttsReady = false;
+    private String ttsError = null;
+    private String ttsWarning = null;
+    private Voice ttsVoiceA = null;
+    private Voice ttsVoiceB = null;
+    private boolean ttsPitchDiff = false;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -56,6 +75,8 @@ public class MainActivity extends Activity {
         // The web app exports a blob: URL. The page reads that blob as a
         // data: URL and hands it to this bridge, which saves it to Downloads.
         webView.addJavascriptInterface(new FileBridge(), "TelcAndroid");
+        webView.addJavascriptInterface(new TtsBridge(), "TelcAndroidTts");
+        initTts();
 
         final WebViewAssetLoader assetLoader = new WebViewAssetLoader.Builder()
                 .addPathHandler("/assets/", new WebViewAssetLoader.AssetsPathHandler(this))
@@ -65,6 +86,21 @@ public class MainActivity extends Activity {
             @Override
             public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
                 return assetLoader.shouldInterceptRequest(request.getUrl());
+            }
+
+            @Override
+            public void onPageFinished(WebView view, String url) {
+                // Tell the freshly loaded page whether TTS is ready.
+                boolean ready;
+                String error;
+                String warning;
+                synchronized (ttsLock) {
+                    ready = ttsReady;
+                    error = ttsError;
+                    warning = ttsWarning;
+                }
+                if (ready) notifyJsTts("", "ready", warning == null ? "" : warning);
+                else if (error != null) notifyJsTts("", "error", error);
             }
         });
 
@@ -132,7 +168,223 @@ public class MainActivity extends Activity {
     }
 
     private static String quoteJs(String s) {
-        return "\"" + s.replace("\\", "\\\\").replace("\"", "\\\"") + "\"";
+        return "\"" + s.replace("\\", "\\\\")
+                .replace("\"", "\\\"")
+                .replace("\n", "\\n")
+                .replace("\r", "\\r")
+                .replace("\t", "\\t")
+                .replace("\u2028", "\\u2028")
+                .replace("\u2029", "\\u2029") + "\"";
+    }
+
+    /* ---------- Sprachausgabe (Text-to-Speech) ---------- */
+
+    private void initTts() {
+        try {
+            tts = new TextToSpeech(this, status -> {
+                if (status != TextToSpeech.SUCCESS || tts == null) {
+                    setTtsError("Die Sprachausgabe konnte nicht gestartet werden.");
+                    return;
+                }
+                new Thread(this::setupTts).start();
+            });
+        } catch (Exception e) {
+            setTtsError("Die Sprachausgabe konnte nicht gestartet werden.");
+        }
+    }
+
+    private void setTtsError(String msg) {
+        synchronized (ttsLock) {
+            ttsReady = false;
+            ttsError = msg;
+        }
+        notifyJsTts("", "error", msg);
+    }
+
+    private void setupTts() {
+        try {
+            int res = tts.setLanguage(Locale.GERMAN);
+            if (res == TextToSpeech.LANG_MISSING_DATA || res == TextToSpeech.LANG_NOT_SUPPORTED) {
+                setTtsError("Deutsch ist für die Sprachausgabe nicht installiert. Öffne die Einstellungen und lade eine deutsche Stimme.");
+                return;
+            }
+
+            // Use German voices that work offline first. Two different voices for A and B
+            // keep the dialogue easy to follow; with one voice, B gets a lower pitch.
+            List<Voice> offline = new ArrayList<>();
+            List<Voice> online = new ArrayList<>();
+            Set<Voice> voices = tts.getVoices();
+            if (voices != null) {
+                for (Voice v : voices) {
+                    Locale loc;
+                    try {
+                        loc = v.getLocale();
+                    } catch (Exception e) {
+                        continue;
+                    }
+                    if (loc == null || !"de".equals(loc.getLanguage())) continue;
+                    if (v.isNetworkConnectionRequired()) online.add(v);
+                    else offline.add(v);
+                }
+            }
+            Comparator<Voice> byGermanAndName = (a, b) -> {
+                boolean aDe = "DE".equalsIgnoreCase(a.getLocale().getCountry());
+                boolean bDe = "DE".equalsIgnoreCase(b.getLocale().getCountry());
+                if (aDe != bDe) return aDe ? -1 : 1;
+                return a.getName().compareTo(b.getName());
+            };
+            Collections.sort(offline, byGermanAndName);
+            Collections.sort(online, byGermanAndName);
+
+            String warning = null;
+            List<Voice> pool = offline;
+            if (pool.isEmpty() && !online.isEmpty()) {
+                pool = online;
+                warning = "Keine deutsche Offline-Stimme gefunden. Die Sprachausgabe braucht eventuell Internet. Öffne „Stimme einstellen“ und lade eine Offline-Stimme.";
+            }
+            if (pool.isEmpty()) {
+                setTtsError("Keine deutsche Stimme gefunden. Öffne die Einstellungen und installiere eine deutsche Stimme.");
+                return;
+            }
+
+            Voice a = pool.get(0);
+            Voice b = pool.size() > 1 ? pool.get(1) : pool.get(0);
+            boolean pitchDiff = a.getName().equals(b.getName());
+            synchronized (ttsLock) {
+                ttsVoiceA = a;
+                ttsVoiceB = b;
+                ttsPitchDiff = pitchDiff;
+                ttsWarning = warning;
+                ttsError = null;
+                ttsReady = true;
+            }
+            tts.setOnUtteranceProgressListener(new UtteranceProgressListener() {
+                @Override
+                public void onStart(String utteranceId) {
+                    notifyJsTts(utteranceId, "start", "");
+                }
+
+                @Override
+                public void onDone(String utteranceId) {
+                    notifyJsTts(utteranceId, "done", "");
+                }
+
+                @Override
+                public void onError(String utteranceId) {
+                    notifyJsTts(utteranceId, "error", "Fehler bei der Sprachausgabe.");
+                }
+
+                @Override
+                public void onError(String utteranceId, int errorCode) {
+                    notifyJsTts(utteranceId, "error", "Fehler bei der Sprachausgabe.");
+                }
+
+                @Override
+                public void onStop(String utteranceId, boolean interrupted) {
+                    // Stop requests come from the page; no callback is needed.
+                }
+            });
+            notifyJsTts("", "ready", warning == null ? "" : warning);
+        } catch (Exception e) {
+            setTtsError("Sprachausgabe nicht verfügbar: "
+                    + (e.getMessage() != null ? e.getMessage() : "unbekannter Fehler"));
+        }
+    }
+
+    private void speakOnUi(String id, String text, String speaker, double rate) {
+        boolean ready;
+        String error;
+        Voice voiceA;
+        Voice voiceB;
+        boolean pitchDiff;
+        synchronized (ttsLock) {
+            ready = ttsReady;
+            error = ttsError;
+            voiceA = ttsVoiceA;
+            voiceB = ttsVoiceB;
+            pitchDiff = ttsPitchDiff;
+        }
+        if (tts == null || !ready) {
+            notifyJsTts(id, "error", error != null ? error : "Sprachausgabe ist noch nicht bereit.");
+            return;
+        }
+        if (text == null || text.trim().isEmpty()) {
+            notifyJsTts(id, "done", "");
+            return;
+        }
+        try {
+            boolean isB = "B".equals(speaker);
+            Voice voice = isB ? voiceB : voiceA;
+            if (voice != null) tts.setVoice(voice);
+            float r = (float) Math.max(0.5, Math.min(1.5, rate));
+            tts.setSpeechRate(r);
+            tts.setPitch(pitchDiff && isB ? 0.8f : 1.0f);
+            int result = tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, id);
+            if (result != TextToSpeech.SUCCESS) {
+                notifyJsTts(id, "error", "Sprachausgabe fehlgeschlagen.");
+            }
+        } catch (Exception e) {
+            notifyJsTts(id, "error", "Sprachausgabe fehlgeschlagen.");
+        }
+    }
+
+    private void stopTts() {
+        if (tts == null) return;
+        try {
+            tts.stop();
+        } catch (Exception ignored) {
+            // nothing to stop
+        }
+    }
+
+    private void openTtsSettings() {
+        try {
+            startActivity(new Intent("com.android.settings.TTS_SETTINGS"));
+            return;
+        } catch (ActivityNotFoundException ignored) {
+            // try the standard install-data action below
+        }
+        try {
+            startActivity(new Intent(TextToSpeech.Engine.ACTION_INSTALL_TTS_DATA));
+        } catch (ActivityNotFoundException e) {
+            showToast("Einstellungen für die Sprachausgabe nicht gefunden.");
+        }
+    }
+
+    private void notifyJsTts(String id, String type, String message) {
+        if (webView == null) return;
+        final String js = "window.onTtsEvent && window.onTtsEvent("
+                + quoteJs(id == null ? "" : id) + ","
+                + quoteJs(type == null ? "" : type) + ","
+                + quoteJs(message == null ? "" : message) + ");";
+        runOnUiThread(() -> {
+            if (webView != null) webView.evaluateJavascript(js, null);
+        });
+    }
+
+    private class TtsBridge {
+        @JavascriptInterface
+        public String getStatus() {
+            synchronized (ttsLock) {
+                if (ttsError != null) return "error:" + ttsError;
+                return ttsReady ? "ready" : "initializing";
+            }
+        }
+
+        @JavascriptInterface
+        public void speak(String id, String text, String speaker, double rate) {
+            runOnUiThread(() -> speakOnUi(id, text, speaker, rate));
+        }
+
+        @JavascriptInterface
+        public void stop() {
+            runOnUiThread(MainActivity.this::stopTts);
+        }
+
+        @JavascriptInterface
+        public void openSettings() {
+            runOnUiThread(MainActivity.this::openTtsSettings);
+        }
     }
 
     private class FileBridge {
@@ -254,6 +506,30 @@ public class MainActivity extends Activity {
         }
         pendingFileCallback.onReceiveValue(results);
         pendingFileCallback = null;
+    }
+
+    @Override
+    protected void onPause() {
+        super.onPause();
+        stopTts();
+        if (webView != null) {
+            webView.evaluateJavascript(
+                    "window.onTtsEvent && window.onTtsEvent('', 'stopped', '');", null);
+        }
+    }
+
+    @Override
+    protected void onDestroy() {
+        if (tts != null) {
+            try {
+                tts.stop();
+                tts.shutdown();
+            } catch (Exception ignored) {
+                // engine already gone
+            }
+            tts = null;
+        }
+        super.onDestroy();
     }
 
     @Override

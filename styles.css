@@ -425,6 +425,94 @@ textarea:focus {
   font-size: 0.95rem;
 }
 
+/* Sprachausgabe (TTS) und Shadowing */
+.tts { margin: 0 0 12px; }
+.tts-row { margin-bottom: 8px; }
+.tts .btn { padding: 7px 12px; }
+.tts .btn[disabled] { opacity: 0.5; cursor: not-allowed; }
+.tts-label { font-size: 0.9rem; color: var(--muted); }
+.tts-tempo { display: inline-flex; align-items: center; gap: 6px; font-size: 0.9rem; color: var(--muted); }
+.tts-rate {
+  font: inherit;
+  padding: 7px 8px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #fff;
+  color: var(--text);
+}
+.tts .btn.tts-role.active {
+  background: var(--accent-soft);
+  border-color: #bfdfd4;
+  color: var(--accent-dark);
+  font-weight: 600;
+}
+.tts-status { margin: 8px 0 0; min-height: 1.2em; }
+.tts-message {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  margin: 4px 0 0;
+}
+.tts-note { margin: 0; font-size: 0.9rem; color: var(--warn); }
+.tts-note.is-error { color: var(--danger); }
+.tts-edit-btn { margin: 0 0 8px; }
+
+.dialogue {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0 0 12px;
+}
+.dialogue-line {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 10px 12px;
+  background: #faf9f5;
+}
+.dialogue-line.role-b { background: #f3f7f5; }
+.dialogue-line .speaker {
+  flex: none;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  background: var(--accent-soft);
+  color: var(--accent-dark);
+  font-weight: 700;
+  font-size: 0.85rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin-top: 1px;
+}
+.dialogue-text {
+  margin: 0;
+  flex: 1 1 auto;
+  min-width: 0;
+  white-space: pre-wrap;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+.line-play {
+  flex: none;
+  padding: 5px 10px;
+  min-width: 40px;
+  font-size: 0.85rem;
+}
+.dialogue-line.is-speaking {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  box-shadow: 0 0 0 1px var(--accent);
+}
+.dialogue-line.is-listening {
+  border-color: var(--warn);
+  background: #fdf3ec;
+  box-shadow: 0 0 0 1px var(--warn);
+}
+
 /* Vorbereitung */
 .prep-actions { margin-bottom: 16px; }
 

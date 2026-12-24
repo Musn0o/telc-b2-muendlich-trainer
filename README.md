@@ -5,6 +5,8 @@ A small offline trainer for the oral telc B2 exam (Prüfung Mündlich): Teil 1, 
 - **Teil 1** – talk about a topic: 7 start topics, redemittel, notes, 1.5-minute timer, self-check, and your own model answer.
 - **Teil 2** – discuss a text: 66 texts in exam style, 1-minute opinion timer, 5-minute discussion timer, phrase cards, and a model answer dialogue for every text.
 - **Teil 3** – plan together: 66 planning tasks, 5-minute timer, phrase cards, and a model answer dialogue for every task.
+- **German TTS playback (Teil 2 and Teil 3)** – the model answer shows as an A/B dialogue. Play the whole dialogue with two German voices (A and B), play one line, or change the speed (0.7× to 1.15×). It works offline with the phone's built-in text-to-speech voices.
+- **Shadowing mode** – choose your role (A or B). The app speaks the partner's lines only, then stops for a timed pause so you can say your line aloud. It continues with the next partner line, and you can skip the wait or stop at any time.
 - **Preparation timer** – 20 minutes before Teil 1, 2, or 3, with a notes field ("Mein Plan").
 - **Progress** – shows what you practiced and when.
 - **Audio** – record and play back your own voice (stored on the device with IndexedDB).
@@ -30,7 +32,14 @@ gradle -p android assembleDebug
 # APK: android/app/build/outputs/apk/debug/app-debug.apk
 ```
 
-You need Android SDK and JDK 17. Set `sdk.dir` in `android/local.properties`. The app handles the microphone permission, file export to Download, file import with the system file picker, and the Android Back button.
+You need Android SDK and JDK 17. Set `sdk.dir` in `android/local.properties`.
+
+The Android app adds these native features:
+
+- **Microphone permission** for recording your answers.
+- **Export to Download** and **import** with the system file picker.
+- **German TTS voices** from the phone's text-to-speech engine, with offline German voices first. If no voice is found, the page shows a note and a button that opens the phone's TTS settings.
+- **Back button** – the Back button goes back inside the app: from a practice view or the preparation view it returns to that part's list, and from the Teil 2 list, Teil 3 list, or progress view it returns to the Teil 1 main list. The app exits only when you press Back on the Teil 1 main list.
 
 ## Data
 

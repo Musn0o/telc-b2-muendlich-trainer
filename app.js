@@ -1093,6 +1093,7 @@ let currentViewName = 't1-list';
 
 function showView(name) {
   currentViewName = name;
+  stopAllTts();
   for (const [key, node] of Object.entries(VIEWS)) node.hidden = key !== name;
   dataCard.hidden = name.endsWith('-practice') || name === 'prep';
   const part = name === 'prep' ? (state.prep ? state.prep.part : '') : name.split('-')[0];
@@ -1737,6 +1738,7 @@ function openTextPractice(id) {
   t2Title.textContent = text.title;
   t2TextEl.textContent = text.body;
   t2ModelEl.value = text.modelAnswer || '';
+  if (playerT2) playerT2.load();
   renderPhraseCards(t2PhrasesEl, PHRASE_CARDS);
   t2OpinionTimer.reset();
   t2DiscussionTimer.reset();
@@ -1758,6 +1760,7 @@ t2ModelEl.addEventListener('input', () => {
   if (!text) return;
   text.modelAnswer = t2ModelEl.value;
   saveState();
+  if (playerT2) playerT2.refreshText();
 });
 
 /* ---------- Teil 3: Übungsansicht ---------- */
@@ -1773,6 +1776,7 @@ function openTaskPractice(id) {
   t3Title.textContent = task.title;
   t3TaskEl.textContent = task.body;
   t3ModelEl.value = task.modelAnswer || '';
+  if (playerT3) playerT3.load();
   renderPhraseCards(t3PhrasesEl, PHRASE_CARDS_T3);
   t3Timer.reset();
 
@@ -1793,6 +1797,7 @@ t3ModelEl.addEventListener('input', () => {
   if (!task) return;
   task.modelAnswer = t3ModelEl.value;
   saveState();
+  if (playerT3) playerT3.refreshText();
 });
 
 /* ---------- Vorbereitung (20 Minuten, vor Teil 1, 2 und 3) ---------- */
@@ -2353,6 +2358,591 @@ $('reset-btn').addEventListener('click', () => {
   renderProgress();
   showDataMsg('Beispieldaten wiederhergestellt.');
 });
+
+/* ---------- Sprachausgabe (TTS) und Shadowing für Teil 2 und Teil 3 ---------- */
+/* Android nutzt die eingebaute Text-to-Speech-Engine (offline, deutsche Stimmen).
+   Im Browser (Vorschau) gibt es einen Fallback über die Web Speech API. */
+const TTS = {
+  bridge: typeof window.TelcAndroidTts !== 'undefined' ? window.TelcAndroidTts : null,
+  web: typeof window.speechSynthesis !== 'undefined',
+  ready: false,
+  failed: false,
+  message: '',
+  handlers: new Map(),
+  seq: 0,
+  listeners: [],
+  stoppedListeners: [],
+
+  init() {
+    if (this.bridge) {
+      window.onTtsEvent = (id, type, msg) => this.onEvent(id, type, msg);
+      try {
+        const st = String(this.bridge.getStatus() || '');
+        if (st === 'ready') this.setState(true, false, '');
+        else if (st.indexOf('error:') === 0) this.setState(false, true, st.slice(6));
+      } catch (e) {
+        this.setState(false, true, 'Sprachausgabe nicht erreichbar.');
+      }
+    } else if (this.web) {
+      this.setState(true, false, '');
+    } else {
+      this.setState(false, true, 'Dieses Gerät hat keine Sprachausgabe.');
+    }
+  },
+
+  setState(ready, failed, message) {
+    this.ready = ready;
+    this.failed = failed;
+    this.message = message || '';
+    for (const fn of this.listeners) fn();
+  },
+
+  onEvent(id, type, msg) {
+    if (type === 'ready') {
+      this.setState(true, false, msg || '');
+      return;
+    }
+    if (type === 'error' && !id) {
+      this.failAll(msg || 'Sprachausgabe nicht verfügbar.');
+      return;
+    }
+    if (type === 'stopped') {
+      this.handlers.clear();
+      for (const fn of this.stoppedListeners) fn();
+      return;
+    }
+    const h = this.handlers.get(id);
+    if (!h) return;
+    if (type === 'start') {
+      if (h.onStart) h.onStart();
+    } else if (type === 'done') {
+      this.handlers.delete(id);
+      if (h.onDone) h.onDone();
+    } else if (type === 'error') {
+      this.handlers.delete(id);
+      if (h.onFail) h.onFail(msg || 'Fehler bei der Sprachausgabe.');
+    }
+  },
+
+  failAll(msg) {
+    const pending = Array.from(this.handlers.values());
+    this.handlers.clear();
+    this.setState(false, true, msg);
+    for (const h of pending) if (h.onFail) h.onFail(msg);
+  },
+
+  speak(text, speaker, rate, cbs) {
+    if (!this.ready) {
+      if (cbs && cbs.onFail) cbs.onFail(this.message || 'Sprachausgabe ist noch nicht bereit.');
+      return '';
+    }
+    const id = 'u' + (++this.seq);
+    this.handlers.set(id, cbs || {});
+    if (this.bridge) {
+      this.bridge.speak(id, text, speaker, rate);
+    } else {
+      window.speechSynthesis.cancel();
+      const u = new SpeechSynthesisUtterance(text);
+      u.lang = 'de-DE';
+      u.rate = rate;
+      u.pitch = speaker === 'B' ? 0.8 : 1;
+      const voices = window.speechSynthesis.getVoices ? window.speechSynthesis.getVoices() : [];
+      const de = voices.filter((v) => v.lang && v.lang.toLowerCase().indexOf('de') === 0);
+      if (de.length >= 2) u.voice = de[speaker === 'B' ? 1 : 0];
+      else if (de.length === 1) u.voice = de[0];
+      u.onstart = () => this.onEvent(id, 'start', '');
+      u.onend = () => this.onEvent(id, 'done', '');
+      u.onerror = (e) => {
+        const err = e && e.error ? e.error : '';
+        if (err === 'canceled' || err === 'interrupted') return;
+        this.onEvent(id, 'error', 'Fehler bei der Sprachausgabe.');
+      };
+      window.speechSynthesis.speak(u);
+    }
+    return id;
+  },
+
+  stop() {
+    this.handlers.clear();
+    if (this.bridge) {
+      try {
+        this.bridge.stop();
+      } catch (e) { /* ignorieren */ }
+    } else if (this.web) {
+      window.speechSynthesis.cancel();
+    }
+  },
+
+  openSettings() {
+    if (this.bridge) {
+      try {
+        this.bridge.openSettings();
+      } catch (e) { /* ignorieren */ }
+    }
+  },
+};
+
+/* Modellantwort („A: …“ / „B: …“) in Zeilen zerlegen. */
+function parseDialogue(text) {
+  const src = String(text || '').trim();
+  if (!src) return [];
+  const turns = [];
+  let sawSpeaker = false;
+  for (const raw of src.split(/\n\s*\n/)) {
+    const part = raw.trim();
+    if (!part) continue;
+    const m = part.match(/^([AB])\s*:\s*([\s\S]*)$/);
+    if (m) {
+      sawSpeaker = true;
+      turns.push({ role: m[1], text: m[2].trim() });
+    } else if (sawSpeaker && turns.length) {
+      turns[turns.length - 1].text += '\n' + part;
+    } else {
+      turns.push({ role: 'A', text: part });
+    }
+  }
+  return turns;
+}
+
+const dialoguePlayers = [];
+
+function createDialoguePlayer(prefix) {
+  const controlsEl = $(prefix + '-tts');
+  const dialogueEl = $(prefix + '-dialogue');
+  const textareaEl = $(prefix + '-model');
+  const editBtn = $(prefix + '-edit-btn');
+  if (!controlsEl || !dialogueEl || !textareaEl) return null;
+
+  let turns = [];
+  let lineEls = [];
+  let mode = null; // null | 'all' | 'shadow' | 'single'
+  let myRole = 'B';
+  let rate = 1;
+  let active = false;
+  let currentIndex = -1;
+  let waiting = false;
+  let waitTimer = null;
+  let waitEnd = 0;
+
+  /* Steuerung */
+  const playAllBtn = el(
+    'button',
+    { type: 'button', class: 'btn primary tts-play-all', onclick: () => clickPlayAll() },
+    '▶ Ganze Antwort'
+  );
+  const rateSelect = el('select', { class: 'tts-rate', 'aria-label': 'Tempo' });
+  for (const r of [0.7, 0.85, 1, 1.15]) {
+    const opt = el('option', { value: String(r) }, `${String(r).replace('.', ',')}×`);
+    if (r === 1) opt.selected = true;
+    rateSelect.append(opt);
+  }
+  rateSelect.addEventListener('change', () => {
+    rate = parseFloat(rateSelect.value) || 1;
+  });
+
+  const roleABtn = el(
+    'button',
+    { type: 'button', class: 'btn tts-role', 'aria-pressed': 'false', onclick: () => chooseRole('A') },
+    'Ich bin A'
+  );
+  const roleBBtn = el(
+    'button',
+    { type: 'button', class: 'btn tts-role', 'aria-pressed': 'true', onclick: () => chooseRole('B') },
+    'Ich bin B'
+  );
+  const shadowBtn = el(
+    'button',
+    { type: 'button', class: 'btn tts-shadow', onclick: () => clickShadow() },
+    '▶ Shadowing'
+  );
+  const nextBtn = el(
+    'button',
+    { type: 'button', class: 'btn tts-next', onclick: () => skipWait() },
+    'Weiter ▶'
+  );
+  nextBtn.hidden = true;
+
+  const noteEl = el('p', { class: 'tts-note' }, '');
+  const settingsBtn = el(
+    'button',
+    { type: 'button', class: 'btn tts-settings', onclick: () => TTS.openSettings() },
+    'Stimme einstellen'
+  );
+  const msgEl = el('div', { class: 'tts-message' }, noteEl, settingsBtn);
+  msgEl.hidden = true;
+  const statusEl = el('p', { class: 'hint tts-status', role: 'status' }, '');
+
+  controlsEl.textContent = '';
+  controlsEl.append(
+    el(
+      'div',
+      { class: 'row tts-row' },
+      playAllBtn,
+      el('label', { class: 'tts-tempo' }, 'Tempo ', rateSelect)
+    ),
+    el(
+      'div',
+      { class: 'row tts-row' },
+      el('span', { class: 'tts-label' }, 'Shadowing:'),
+      roleABtn,
+      roleBBtn,
+      shadowBtn,
+      nextBtn
+    ),
+    msgEl,
+    statusEl
+  );
+
+  function setStatus(text) {
+    statusEl.textContent = text || '';
+  }
+
+  function clearWaitTimer() {
+    if (waitTimer) {
+      clearInterval(waitTimer);
+      waitTimer = null;
+    }
+  }
+
+  function updateHighlight() {
+    lineEls.forEach((node, i) => {
+      const speaking = active && i === currentIndex && !(mode === 'shadow' && waiting);
+      const listening = active && mode === 'shadow' && waiting && i === currentIndex;
+      node.classList.toggle('is-speaking', speaking);
+      node.classList.toggle('is-listening', listening);
+      const btn = node.querySelector('.line-play');
+      if (btn) btn.textContent = speaking || listening ? '⏹' : '▶';
+      if ((speaking || listening) && node.scrollIntoView) {
+        try {
+          node.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+        } catch (e) { /* ignorieren */ }
+      }
+    });
+  }
+
+  function updateUi() {
+    playAllBtn.textContent = active && mode === 'all' ? '⏹ Stop' : '▶ Ganze Antwort';
+    shadowBtn.textContent =
+      active && mode === 'shadow' ? '⏹ Stop' : `▶ Shadowing (ich bin ${myRole})`;
+    roleABtn.setAttribute('aria-pressed', String(myRole === 'A'));
+    roleBBtn.setAttribute('aria-pressed', String(myRole === 'B'));
+    roleABtn.classList.toggle('active', myRole === 'A');
+    roleBBtn.classList.toggle('active', myRole === 'B');
+    const disabled = !TTS.ready;
+    playAllBtn.disabled = disabled;
+    shadowBtn.disabled = disabled;
+    nextBtn.hidden = !waiting;
+
+    if (TTS.failed) {
+      noteEl.textContent = TTS.message || 'Sprachausgabe nicht verfügbar.';
+      noteEl.classList.add('is-error');
+      settingsBtn.hidden = !TTS.bridge;
+      msgEl.hidden = false;
+    } else if (TTS.message) {
+      noteEl.textContent = TTS.message;
+      noteEl.classList.remove('is-error');
+      settingsBtn.hidden = true;
+      msgEl.hidden = false;
+    } else if (!TTS.ready) {
+      noteEl.textContent = 'Sprachausgabe startet …';
+      noteEl.classList.remove('is-error');
+      settingsBtn.hidden = true;
+      msgEl.hidden = false;
+    } else {
+      msgEl.hidden = true;
+    }
+  }
+
+  function renderDialogue() {
+    dialogueEl.textContent = '';
+    lineEls = [];
+    turns = parseDialogue(textareaEl.value);
+    if (!turns.length) {
+      dialogueEl.append(el('p', { class: 'hint' }, 'Noch keine Modellantwort.'));
+      return;
+    }
+    turns.forEach((turn, i) => {
+      const line = el(
+        'div',
+        { class: `dialogue-line role-${turn.role.toLowerCase()}` },
+        el('span', { class: 'speaker' }, turn.role),
+        el('p', { class: 'dialogue-text' }, turn.text),
+        el(
+          'button',
+          {
+            type: 'button',
+            class: 'btn line-play',
+            'aria-label': `Zeile ${i + 1} (${turn.role}) vorlesen`,
+            onclick: () => playSingle(i),
+          },
+          '▶'
+        )
+      );
+      lineEls.push(line);
+      dialogueEl.append(line);
+    });
+  }
+
+  function ensureReady() {
+    if (TTS.ready) return true;
+    setStatus(TTS.failed ? '' : 'Sprachausgabe startet noch …');
+    updateUi();
+    return false;
+  }
+
+  function stopOthers() {
+    for (const p of dialoguePlayers) if (p !== player) p.stop();
+  }
+
+  function finish(text) {
+    active = false;
+    mode = null;
+    waiting = false;
+    currentIndex = -1;
+    clearWaitTimer();
+    updateHighlight();
+    setStatus(text || '');
+    updateUi();
+  }
+
+  function fail(msg) {
+    active = false;
+    mode = null;
+    waiting = false;
+    currentIndex = -1;
+    clearWaitTimer();
+    updateHighlight();
+    if (msg && !TTS.failed) setStatus('Fehler: ' + msg);
+    else setStatus('');
+    updateUi();
+  }
+
+  function stopPlayback(showIdle, silent) {
+    active = false;
+    mode = null;
+    waiting = false;
+    currentIndex = -1;
+    clearWaitTimer();
+    if (!silent) TTS.stop();
+    updateHighlight();
+    if (showIdle) setStatus('');
+    updateUi();
+  }
+
+  /* Eine Zeile abspielen */
+  function playSingle(i) {
+    if (active && mode === 'single' && currentIndex === i) {
+      stopPlayback(true);
+      return;
+    }
+    if (!ensureReady()) return;
+    stopOthers();
+    stopPlayback(false);
+    if (!turns[i]) return;
+    active = true;
+    mode = 'single';
+    currentIndex = i;
+    setStatus(`${turns[i].role} liest Zeile ${i + 1}.`);
+    updateUi();
+    updateHighlight();
+    TTS.speak(turns[i].text, turns[i].role, rate, {
+      onDone: () => {
+        if (active && mode === 'single' && currentIndex === i) finish('');
+      },
+      onFail: (msg) => fail(msg),
+    });
+  }
+
+  /* Ganze Antwort abspielen (A und B abwechselnd) */
+  function playAllFrom(i) {
+    if (!active || mode !== 'all') return;
+    if (i >= turns.length) {
+      finish('Fertig.');
+      return;
+    }
+    const turn = turns[i];
+    currentIndex = i;
+    setStatus(`${turn.role} spricht · Zeile ${i + 1} von ${turns.length}`);
+    updateHighlight();
+    TTS.speak(turn.text, turn.role, rate, {
+      onDone: () => {
+        if (active && mode === 'all' && currentIndex === i) playAllFrom(i + 1);
+      },
+      onFail: (msg) => fail(msg),
+    });
+  }
+
+  function clickPlayAll() {
+    if (active && mode === 'all') {
+      stopPlayback(true);
+      return;
+    }
+    if (!ensureReady()) return;
+    stopOthers();
+    stopPlayback(false);
+    if (!turns.length) {
+      setStatus('Keine Modellantwort vorhanden.');
+      return;
+    }
+    active = true;
+    mode = 'all';
+    updateUi();
+    playAllFrom(0);
+  }
+
+  /* Shadowing: Der Partner spricht, dann bist du dran. */
+  function nextPartnerTurn(from) {
+    for (let i = from; i < turns.length; i++) if (turns[i].role !== myRole) return i;
+    return -1;
+  }
+
+  function nextMyTurn(from) {
+    for (let i = from; i < turns.length; i++) if (turns[i].role === myRole) return i;
+    return -1;
+  }
+
+  function updateShadowStatus() {
+    const sec = Math.max(1, Math.ceil((waitEnd - Date.now()) / 1000));
+    setStatus(`Jetzt du als ${myRole}: Sprich deine Zeile laut. Noch ${sec} s.`);
+  }
+
+  function shadowSpeak(from) {
+    if (!active || mode !== 'shadow') return;
+    const i = nextPartnerTurn(from);
+    if (i < 0) {
+      finish(`Fertig. Du hast alle deine Zeilen als ${myRole} gesprochen.`);
+      return;
+    }
+    const turn = turns[i];
+    currentIndex = i;
+    waiting = false;
+    setStatus(`${turn.role} spricht. Höre zu.`);
+    updateHighlight();
+    TTS.speak(turn.text, turn.role, rate, {
+      onDone: () => {
+        if (active && mode === 'shadow' && currentIndex === i) shadowPause(i + 1);
+      },
+      onFail: (msg) => fail(msg),
+    });
+  }
+
+  function shadowPause(from) {
+    const i = nextMyTurn(from);
+    if (i < 0) {
+      finish(`Fertig. Du hast alle deine Zeilen als ${myRole} gesprochen.`);
+      return;
+    }
+    const words = turns[i].text.split(/\s+/).filter(Boolean).length;
+    const duration = Math.max(3000, Math.round(words * 600 + 1500));
+    currentIndex = i;
+    waiting = true;
+    waitEnd = Date.now() + duration;
+    updateHighlight();
+    updateShadowStatus();
+    updateUi();
+    clearWaitTimer();
+    waitTimer = window.setInterval(() => {
+      if (!active || !waiting) return;
+      if (Date.now() >= waitEnd) skipWait();
+      else updateShadowStatus();
+    }, 250);
+  }
+
+  function skipWait() {
+    if (!waiting) return;
+    waiting = false;
+    clearWaitTimer();
+    updateUi();
+    updateHighlight();
+    shadowSpeak(currentIndex + 1);
+  }
+
+  function clickShadow() {
+    if (active && mode === 'shadow') {
+      stopPlayback(true);
+      return;
+    }
+    if (!ensureReady()) return;
+    stopOthers();
+    stopPlayback(false);
+    if (!turns.length) {
+      setStatus('Keine Modellantwort vorhanden.');
+      return;
+    }
+    active = true;
+    mode = 'shadow';
+    updateUi();
+    shadowSpeak(0);
+  }
+
+  function chooseRole(role) {
+    if (myRole === role) return;
+    myRole = role;
+    if (active && mode === 'shadow') {
+      const from = currentIndex < 0 ? 0 : currentIndex + 1;
+      stopPlayback(false);
+      if (!ensureReady()) return;
+      active = true;
+      mode = 'shadow';
+      updateUi();
+      shadowSpeak(from);
+    } else {
+      updateUi();
+    }
+  }
+
+  function resetEdit() {
+    textareaEl.hidden = true;
+    if (editBtn) {
+      editBtn.setAttribute('aria-expanded', 'false');
+      editBtn.textContent = 'Modellantwort bearbeiten';
+    }
+  }
+
+  if (editBtn) {
+    editBtn.addEventListener('click', () => {
+      const show = textareaEl.hidden;
+      textareaEl.hidden = !show;
+      editBtn.setAttribute('aria-expanded', String(show));
+      editBtn.textContent = show ? 'Bearbeitung schließen' : 'Modellantwort bearbeiten';
+      if (show) textareaEl.focus();
+    });
+  }
+
+  TTS.listeners.push(updateUi);
+  TTS.stoppedListeners.push(() => {
+    if (active) stopPlayback(true, true);
+    else updateUi();
+  });
+
+  const player = {
+    load() {
+      stopPlayback(true);
+      resetEdit();
+      renderDialogue();
+      updateUi();
+    },
+    refreshText() {
+      if (active) stopPlayback(true);
+      renderDialogue();
+      updateUi();
+    },
+    stop() {
+      stopPlayback(true);
+    },
+  };
+  dialoguePlayers.push(player);
+  return player;
+}
+
+const playerT2 = createDialoguePlayer('t2');
+const playerT3 = createDialoguePlayer('t3');
+
+function stopAllTts() {
+  for (const p of dialoguePlayers) if (p) p.stop();
+}
+
+TTS.init();
 
 /* ---------- Android Zurück-Taste ---------- */
 /* Gibt true zurück, wenn die App die Taste verarbeitet hat. false = auf der Hauptliste (App beenden). */
