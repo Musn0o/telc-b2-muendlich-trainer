@@ -982,6 +982,8 @@ const state = {
   editingTopicId: null,
   editing: { texts: null, tasks: null },
   prep: null, // { part: 't1' | 't2' | 't3', id }
+  exam: null, // laufende oder gespeicherte Prüfungssimulation
+  examHistory: [],
 };
 
 function loadState() {
@@ -999,6 +1001,9 @@ function loadState() {
           state.texts = seedTexts();
           state.tasks = seedTasks();
         }
+        state.examHistory = Array.isArray(parsed.examHistory)
+          ? parsed.examHistory.map(normalizeExamRecord).filter(Boolean)
+          : [];
         saveState();
         return;
       }
@@ -1016,7 +1021,7 @@ function saveState() {
   try {
     localStorage.setItem(
       STORAGE_KEY,
-      JSON.stringify({ dataVersion: DATA_VERSION, topics: state.topics, texts: state.texts, tasks: state.tasks })
+      JSON.stringify({ dataVersion: DATA_VERSION, topics: state.topics, texts: state.texts, tasks: state.tasks, examHistory: state.examHistory })
     );
   } catch (err) {
     console.warn('Speichern fehlgeschlagen.', err);
@@ -1042,9 +1047,10 @@ const VIEWS = {
   't3-list': $('view-t3-list'),
   't3-practice': $('view-t3-practice'),
   'prep': $('view-prep'),
+  'exam': $('view-exam'),
   'progress': $('view-progress'),
 };
-const TAB_BUTTONS = { t1: $('tab-t1'), t2: $('tab-t2'), t3: $('tab-t3'), progress: $('tab-progress') };
+const TAB_BUTTONS = { t1: $('tab-t1'), t2: $('tab-t2'), t3: $('tab-t3'), exam: $('tab-exam'), progress: $('tab-progress') };
 const dataCard = $('data-card');
 
 const topicListEl = $('topic-list');
@@ -1095,7 +1101,7 @@ function showView(name) {
   currentViewName = name;
   stopAllTts();
   for (const [key, node] of Object.entries(VIEWS)) node.hidden = key !== name;
-  dataCard.hidden = name.endsWith('-practice') || name === 'prep';
+  dataCard.hidden = name.endsWith('-practice') || name === 'prep' || name === 'exam';
   const part = name === 'prep' ? (state.prep ? state.prep.part : '') : name.split('-')[0];
   for (const [key, tab] of Object.entries(TAB_BUTTONS)) {
     const on = key === part;
@@ -1130,6 +1136,14 @@ TAB_BUTTONS.t3.addEventListener('click', () => {
   state.prep = null;
   taskCollection.render();
   showView('t3-list');
+});
+
+TAB_BUTTONS.exam.addEventListener('click', () => {
+  pauseAllTimers();
+  state.editingTopicId = null;
+  state.prep = null;
+  renderExam();
+  showView('exam');
 });
 
 TAB_BUTTONS.progress.addEventListener('click', () => {
@@ -1956,6 +1970,46 @@ function renderProgress() {
       )
     );
   }
+
+  // Prüfungssimulation: alle Versuche, neueste zuerst.
+  const exams = state.examHistory
+    .slice()
+    .sort((a, b) => (Date.parse(b.at) || 0) - (Date.parse(a.at) || 0));
+  const examList = el('ul', { class: 'exam-history' });
+  if (exams.length === 0) {
+    examList.append(el('li', { class: 'progress-empty hint' }, 'Noch keine Prüfungsversuche.'));
+  } else {
+    for (const r of exams) {
+      const result = `${r.points} / ${r.max} Punkte (${r.percent} %) · ${r.passed ? 'bestanden' : 'nicht bestanden'}`;
+      examList.append(
+        el(
+          'li',
+          { class: 'exam-history-item' },
+          el(
+            'span',
+            {},
+            el('span', { class: 'progress-title' }, r.title),
+            ' · ',
+            `${EXAM_PARTS[r.part].tab} · ${formatPracticed(r.at) || 'Unbekanntes Datum'}`
+          ),
+          el('span', { class: 'progress-meta' }, result)
+        )
+      );
+    }
+  }
+  progressListEl.append(
+    el(
+      'div',
+      { class: 'progress-section' },
+      el(
+        'div',
+        { class: 'progress-head' },
+        el('h3', {}, 'Prüfungssimulation'),
+        el('span', { class: 'hint' }, `${exams.length} ${exams.length === 1 ? 'Versuch' : 'Versuche'}`)
+      ),
+      examList
+    )
+  );
 }
 
 /* ---------- Aufnahmen (IndexedDB, lokal im Browser) ---------- */
@@ -2287,6 +2341,7 @@ function resetTransientUi() {
   state.editingTopicId = null;
   state.editing = { texts: null, tasks: null };
   state.prep = null;
+  cancelExam();
   clearAllRecordings();
   newTopicInput.value = '';
   textCollection.setFormOpen(false);
@@ -2297,11 +2352,12 @@ $('export-btn').addEventListener('click', () => {
   const payload = JSON.stringify(
     {
       app: 'telc-b2-muendlich-trainer',
-      version: 6,
+      version: 7,
       exportedAt: new Date().toISOString(),
       topics: state.topics,
       texts: state.texts,
       tasks: state.tasks,
+      examHistory: state.examHistory,
     },
     null,
     2
@@ -2327,6 +2383,9 @@ $('import-input').addEventListener('change', (e) => {
       state.topics = parsed.topics.map(normalizeTopic);
       state.texts = Array.isArray(parsed.texts) ? parsed.texts.map(normalizeText) : seedTexts();
       state.tasks = Array.isArray(parsed.tasks) ? parsed.tasks.map(normalizeText) : seedTasks();
+      state.examHistory = Array.isArray(parsed.examHistory)
+        ? parsed.examHistory.map(normalizeExamRecord).filter(Boolean)
+        : [];
       resetTransientUi();
       saveState();
       renderTopicList();
@@ -2350,6 +2409,7 @@ $('reset-btn').addEventListener('click', () => {
   state.topics = seedTopics();
   state.texts = seedTexts();
   state.tasks = seedTasks();
+  state.examHistory = [];
   resetTransientUi();
   saveState();
   renderTopicList();
@@ -2944,6 +3004,568 @@ function stopAllTts() {
 
 TTS.init();
 
+/* ---------- Prüfungssimulation (Teil 2 oder Teil 3) ---------- */
+/* Zufälliger Text oder zufällige Aufgabe, feste Zeiten ohne Pause,
+   danach Selbstbewertung nach den vier telc-Kriterien (höchstens 25 Punkte). */
+const EXAM_CRITERIA = [
+  {
+    key: 'ausdruck',
+    title: 'Ausdrucksfähigkeit',
+    desc: 'Wortschatz und Ausdruck passen zu Inhalt und Rolle. Du kannst sagen, was du sagen willst.',
+    options: [
+      ['A', 7, 'voll angemessen'],
+      ['B', 5, 'im Großen und Ganzen angemessen'],
+      ['C', 3, 'kaum noch akzeptabel'],
+      ['D', 0, 'nicht ausreichend'],
+    ],
+  },
+  {
+    key: 'aufgabe',
+    title: 'Aufgabenbewältigung',
+    desc: 'Du beteiligst dich aktiv am Gespräch, reagierst auf deinen Partner und sprichst flüssig.',
+    options: [
+      ['A', 7, 'voll angemessen'],
+      ['B', 5, 'im Großen und Ganzen angemessen'],
+      ['C', 3, 'kaum noch akzeptabel'],
+      ['D', 0, 'nicht ausreichend'],
+    ],
+  },
+  {
+    key: 'richtigkeit',
+    title: 'Formale Richtigkeit',
+    desc: 'Satzbau und Formen (Syntax und Morphologie).',
+    options: [
+      ['A', 7, 'keine oder nur sehr vereinzelte Fehler'],
+      ['B', 5, 'wenige Fehler, die das Verständnis nicht stören'],
+      ['C', 3, 'viele Fehler, die das Verständnis erheblich stören'],
+      ['D', 0, 'so viele Fehler, dass das Verständnis nicht möglich ist'],
+    ],
+  },
+  {
+    key: 'aussprache',
+    title: 'Aussprache und Intonation',
+    desc: 'Man versteht dich gut. Aussprache und Betonung sind klar.',
+    options: [
+      ['A', 4, 'kaum Abweichungen von der Standardsprache'],
+      ['B', 2, 'wenige Abweichungen, gut verständlich'],
+      ['C', 1, 'deutliche Abweichungen, schwer verständlich'],
+      ['D', 0, 'nicht verständlich'],
+    ],
+  },
+];
+const EXAM_MAX_POINTS = EXAM_CRITERIA.reduce((sum, c) => sum + Math.max(...c.options.map((o) => o[1])), 0);
+const EXAM_PASS_POINTS = 15; // 60 % von 25 Punkten
+
+const EXAM_PHASES = {
+  t2: [
+    { key: 'prep', label: 'Vorbereitung', seconds: 1200, hint: 'Lies den Text und mache dir Notizen. Die Zeit läuft ohne Pause.' },
+    { key: 'opinion', label: 'Meinung', seconds: 60, hint: 'Sag jetzt etwa 1 Minute deine Meinung. Die Zeit läuft ohne Pause.' },
+    { key: 'discussion', label: 'Diskussion', seconds: 300, hint: 'Diskutiere jetzt etwa 5 Minuten mit deinem Partner. Die Zeit läuft ohne Pause.' },
+  ],
+  t3: [
+    { key: 'prep', label: 'Vorbereitung', seconds: 1200, hint: 'Lies die Aufgabe und plant euren Plan. Die Zeit läuft ohne Pause.' },
+    { key: 'planning', label: 'Planung', seconds: 300, hint: 'Plant jetzt etwa 5 Minuten gemeinsam. Die Zeit läuft ohne Pause.' },
+  ],
+};
+
+const EXAM_PARTS = {
+  t2: { tab: 'Teil 2', label: 'Teil 2: Diskussion', listKey: 'texts', itemName: 'Texte' },
+  t3: { tab: 'Teil 3', label: 'Teil 3: Gemeinsam etwas planen', listKey: 'tasks', itemName: 'Aufgaben' },
+};
+
+const examRoot = $('exam-root');
+let examTickId = null;
+let examDoneBeeped = false;
+let examUiPhaseIndex = 0;
+let examTimerRefs = null;
+
+function normalizeExamRecord(raw) {
+  const r = raw && typeof raw === 'object' ? raw : null;
+  if (!r) return null;
+  if (r.part !== 't2' && r.part !== 't3') return null;
+  const points = Number(r.points);
+  if (!Number.isFinite(points) || points < 0 || points > EXAM_MAX_POINTS) return null;
+  return {
+    part: r.part,
+    itemId: typeof r.itemId === 'string' ? r.itemId : '',
+    title: typeof r.title === 'string' && r.title.trim() ? r.title.trim() : 'Ohne Titel',
+    points: Math.round(points),
+    max: EXAM_MAX_POINTS,
+    percent: Math.round((points / EXAM_MAX_POINTS) * 100),
+    passed: points >= EXAM_PASS_POINTS,
+    scores: r.scores && typeof r.scores === 'object' ? r.scores : {},
+    at: typeof r.at === 'string' ? r.at : '',
+  };
+}
+
+function examItems(part) {
+  return state[EXAM_PARTS[part].listKey] || [];
+}
+
+function examItem(exam) {
+  return examItems(exam.part).find((x) => x.id === exam.itemId) || null;
+}
+
+function formatClock(seconds) {
+  const total = Math.max(0, Math.ceil(seconds));
+  const m = Math.floor(total / 60);
+  return `${String(m).padStart(2, '0')}:${String(total % 60).padStart(2, '0')}`;
+}
+
+function examTotalSeconds(part) {
+  return EXAM_PHASES[part].reduce((sum, p) => sum + p.seconds, 0);
+}
+
+/* Aktuelle Phase aus der Startzeit berechnen: Die Zeit läuft immer weiter,
+   auch wenn die App im Hintergrund ist. */
+function examProgress(exam, now) {
+  const phases = EXAM_PHASES[exam.part];
+  const elapsed = Math.max(0, (now - exam.startedAt) / 1000);
+  let offset = 0;
+  for (let i = 0; i < phases.length; i++) {
+    const p = phases[i];
+    if (elapsed < offset + p.seconds) {
+      return { index: i, phase: p, remaining: p.seconds - (elapsed - offset), done: false };
+    }
+    offset += p.seconds;
+  }
+  return { index: phases.length, phase: null, remaining: 0, done: true };
+}
+
+function stopExamTick() {
+  if (examTickId) {
+    clearInterval(examTickId);
+    examTickId = null;
+  }
+}
+
+function startExamTick() {
+  stopExamTick();
+  examTickId = setInterval(examOnTick, 250);
+}
+
+function cancelExam() {
+  stopExamTick();
+  state.exam = null;
+  examTimerRefs = null;
+}
+
+function examOnTick() {
+  const exam = state.exam;
+  if (!exam || exam.saved) {
+    stopExamTick();
+    return;
+  }
+  const prog = examProgress(exam, Date.now());
+  if (prog.done) {
+    stopExamTick();
+    if (currentViewName === 'exam') renderExam();
+    else if (!examDoneBeeped) {
+      examDoneBeeped = true;
+      beep();
+    }
+    return;
+  }
+  if (currentViewName !== 'exam') return;
+  if (prog.index !== examUiPhaseIndex) {
+    // Nächste Phase beginnt.
+    examUiPhaseIndex = prog.index;
+    beep();
+    renderExam();
+    return;
+  }
+  updateExamTimerUi(prog);
+}
+
+function updateExamTimerUi(prog) {
+  if (!examTimerRefs || !prog.phase) return;
+  const { display, fill } = examTimerRefs;
+  display.textContent = formatClock(prog.remaining);
+  const ratio = Math.max(0, Math.min(1, prog.remaining / prog.phase.seconds));
+  fill.style.width = `${ratio * 100}%`;
+  const lowAt = Math.min(15, prog.phase.seconds * 0.2);
+  const isLow = prog.remaining <= lowAt && prog.remaining > 0;
+  display.classList.toggle('low', isLow);
+  fill.classList.toggle('low', isLow);
+}
+
+function renderExam() {
+  const exam = state.exam;
+  if (!exam) {
+    examTimerRefs = null;
+    renderExamSetup();
+    return;
+  }
+  if (exam.saved) {
+    examTimerRefs = null;
+    renderExamSaved(exam);
+    return;
+  }
+  const prog = examProgress(exam, Date.now());
+  if (prog.done) {
+    stopExamTick();
+    examTimerRefs = null;
+    if (!examDoneBeeped) {
+      examDoneBeeped = true;
+      beep();
+    }
+    renderExamScore(exam);
+    return;
+  }
+  renderExamRun(exam, prog);
+}
+
+/* Startseite: Teil wählen, letzte Versuche ansehen */
+function renderExamSetup() {
+  examRoot.textContent = '';
+  const statusEl = el('p', { class: 'hint', role: 'status' });
+
+  const startPart = (part) => {
+    const cfg = EXAM_PARTS[part];
+    const items = examItems(part);
+    if (!items.length) {
+      statusEl.textContent = `Keine ${cfg.itemName} vorhanden. Füge zuerst im Tab ${cfg.tab} einen Eintrag hinzu.`;
+      return;
+    }
+    const item = items[Math.floor(Math.random() * items.length)];
+    state.exam = {
+      part,
+      itemId: item.id,
+      startedAt: Date.now(),
+      notes: '',
+      scores: {},
+      saved: false,
+      result: null,
+    };
+    examDoneBeeped = false;
+    examUiPhaseIndex = 0;
+    markPracticed(item);
+    startExamTick();
+    renderExam();
+  };
+
+  examRoot.append(
+    el(
+      'div',
+      { class: 'card' },
+      el('h2', {}, 'Prüfungssimulation'),
+      el(
+        'p',
+        { class: 'hint' },
+        'Wähle Teil 2 oder Teil 3. Die Simulation wählt zufällig einen Text oder eine Aufgabe. Die Zeiten laufen ohne Pause, wie in der Prüfung.'
+      ),
+      el(
+        'ul',
+        { class: 'checks' },
+        el('li', {}, el('span', {}, 'Teil 2: 20 Min Vorbereitung · 1 Min Meinung · 5 Min Diskussion')),
+        el('li', {}, el('span', {}, 'Teil 3: 20 Min Vorbereitung · 5 Min Planung'))
+      ),
+      el(
+        'p',
+        { class: 'hint' },
+        `Danach bewertest du dich selbst mit den vier telc-Kriterien: höchstens ${EXAM_MAX_POINTS} Punkte, ab ${EXAM_PASS_POINTS} Punkten bestanden.`
+      ),
+      el(
+        'div',
+        { class: 'row' },
+        el(
+          'button',
+          { type: 'button', class: 'btn primary', onclick: () => startPart('t2') },
+          'Teil 2: Diskussion simulieren'
+        ),
+        el(
+          'button',
+          { type: 'button', class: 'btn primary', onclick: () => startPart('t3') },
+          'Teil 3: Planung simulieren'
+        )
+      ),
+      statusEl
+    )
+  );
+
+  if (state.examHistory.length) {
+    const list = el('ul', { class: 'exam-history' });
+    for (const r of state.examHistory.slice(0, 10)) {
+      const result = `${r.points} / ${r.max} Punkte (${r.percent} %) · ${r.passed ? 'bestanden' : 'nicht bestanden'}`;
+      list.append(
+        el(
+          'li',
+          { class: 'exam-history-item' },
+          el('span', {}, `${formatPracticed(r.at) || 'Unbekanntes Datum'} · ${EXAM_PARTS[r.part].tab} · ${r.title}`),
+          el('span', { class: 'progress-meta' }, result)
+        )
+      );
+    }
+    examRoot.append(el('div', { class: 'card' }, el('h3', {}, 'Letzte Versuche'), list));
+  }
+}
+
+/* Laufende Prüfung: feste Phase, Timer ohne Pause, Aufgabe und Notizen */
+function renderExamRun(exam, prog) {
+  const cfg = EXAM_PARTS[exam.part];
+  const phases = EXAM_PHASES[exam.part];
+  const item = examItem(exam);
+  if (!item) {
+    cancelExam();
+    renderExamSetup();
+    return;
+  }
+  examUiPhaseIndex = prog.index;
+  examRoot.textContent = '';
+
+  const steps = el('ul', { class: 'exam-steps' });
+  phases.forEach((p, i) => {
+    const cls = i === prog.index ? 'exam-step current' : i < prog.index ? 'exam-step past' : 'exam-step';
+    steps.append(el('li', { class: cls }, p.label));
+  });
+  steps.append(el('li', { class: 'exam-step' + (prog.done ? ' current' : '') }, 'Bewertung'));
+
+  const display = el('div', { class: 'timer-display', 'aria-live': 'off' }, formatClock(prog.remaining));
+  const fill = el('div', { class: 'timer-fill' });
+  const phaseMinutes = Math.round(prog.phase.seconds / 60);
+
+  const runCard = el(
+    'div',
+    { class: 'card' },
+    el('p', { class: 'eyebrow' }, `Prüfungssimulation · ${cfg.label}`),
+    el('h2', {}, item.title),
+    steps
+  );
+
+  const timerCard = el(
+    'div',
+    { class: 'card timer-card' },
+    el('h3', {}, `Phase: ${prog.phase.label} · ${phaseMinutes} ${phaseMinutes === 1 ? 'Minute' : 'Minuten'}`),
+    display,
+    el('div', { class: 'timer-bar' }, fill),
+    el('p', { class: 'exam-strict' }, 'Zeit läuft ohne Pause.'),
+    el('p', { class: 'hint', role: 'status' }, prog.phase.hint),
+    el(
+      'div',
+      { class: 'row' },
+      el('button', {
+        type: 'button',
+        class: 'btn danger',
+        onclick: () => {
+          if (!window.confirm('Prüfung abbrechen? Der Versuch wird nicht gespeichert.')) return;
+          cancelExam();
+          renderExam();
+        },
+      }, 'Prüfung abbrechen')
+    )
+  );
+
+  const taskCard = el(
+    'div',
+    { class: 'card' },
+    el('h3', {}, exam.part === 't2' ? 'Lesetext' : 'Aufgabe'),
+    el('div', { class: 'exam-text' }, item.body)
+  );
+
+  const cards = [runCard, timerCard, taskCard];
+  if (prog.phase.key === 'prep') {
+    const notes = el('textarea', {
+      rows: '6',
+      placeholder: 'Stichpunkte für deine Argumente oder euren Plan …',
+      'aria-label': 'Notizen für die Prüfung',
+    });
+    notes.value = exam.notes || '';
+    notes.addEventListener('input', () => {
+      if (state.exam) state.exam.notes = notes.value;
+    });
+    cards.push(el('div', { class: 'card' }, el('h3', {}, 'Notizen'), el('p', { class: 'hint' }, 'Nur für die Vorbereitung.'), notes));
+  } else {
+    cards.push(
+      el(
+        'div',
+        { class: 'card' },
+        el('p', { class: 'hint' }, exam.part === 't2' ? 'Sprich frei. Schau nicht auf Notizen.' : 'Sprecht frei miteinander. Schaut nicht auf Notizen.')
+      )
+    );
+  }
+
+  for (const c of cards) examRoot.append(c);
+  examTimerRefs = { display, fill };
+  updateExamTimerUi(prog);
+}
+
+/* Selbstbewertung nach den telc-Kriterien */
+function examPointsFor(scores) {
+  let points = 0;
+  for (const c of EXAM_CRITERIA) {
+    const letter = scores && scores[c.key];
+    const opt = c.options.find((o) => o[0] === letter);
+    if (opt) points += opt[1];
+  }
+  return points;
+}
+
+function renderExamScore(exam) {
+  const cfg = EXAM_PARTS[exam.part];
+  const item = examItem(exam);
+  examRoot.textContent = '';
+
+  const totalEl = el('div', { class: 'exam-score-total' }, `0 / ${EXAM_MAX_POINTS} Punkte`);
+  const msgEl = el('p', { class: 'hint', role: 'status' }, '');
+  const saveBtn = el('button', { type: 'button', class: 'btn primary', disabled: true }, 'Bewertung speichern');
+
+  const updateSummary = () => {
+    const points = examPointsFor(exam.scores);
+    totalEl.textContent = `${points} / ${EXAM_MAX_POINTS} Punkte`;
+    const complete = EXAM_CRITERIA.every((c) => c.options.some((o) => o[0] === exam.scores[c.key]));
+    saveBtn.disabled = !complete;
+    msgEl.textContent = complete ? '' : 'Wähle für jedes Kriterium eine Stufe.';
+  };
+
+  const scoreCard = el('div', { class: 'card' });
+  scoreCard.append(
+    el('p', { class: 'eyebrow' }, `Prüfungssimulation · ${cfg.label}`),
+    el('h2', {}, item ? item.title : 'Aufgabe'),
+    el('p', { class: 'hint' }, 'Die Zeit ist um. Bewerte jetzt deine Leistung.'),
+    el('h3', {}, 'Selbstbewertung nach telc-Kriterien'),
+    el(
+      'p',
+      { class: 'hint' },
+      `Wähle für jedes Kriterium die Stufe, die am besten passt. Höchstens ${EXAM_MAX_POINTS} Punkte; ab ${EXAM_PASS_POINTS} Punkten (60 %) hast du in diesem Teil bestanden.`
+    )
+  );
+
+  EXAM_CRITERIA.forEach((c, ci) => {
+    const wrap = el('div', { class: 'exam-criterion' }, el('h4', {}, `${ci + 1}. ${c.title}`), el('p', { class: 'hint' }, c.desc));
+    const optionsEl = el('div', { class: 'exam-options' });
+    c.options.forEach(([letter, pts, desc]) => {
+      const radio = el('input', {
+        type: 'radio',
+        name: `exam-${c.key}`,
+        value: letter,
+        checked: exam.scores[c.key] === letter,
+      });
+      const label = el(
+        'label',
+        { class: 'exam-option' + (exam.scores[c.key] === letter ? ' selected' : '') },
+        radio,
+        el('span', {}, `${letter} – ${desc}`),
+        el('span', { class: 'exam-option-points' }, `${pts} ${pts === 1 ? 'Punkt' : 'Punkte'}`)
+      );
+      radio.addEventListener('change', () => {
+        if (!radio.checked) return;
+        exam.scores[c.key] = letter;
+        optionsEl.querySelectorAll('.exam-option').forEach((o) => o.classList.remove('selected'));
+        label.classList.add('selected');
+        updateSummary();
+      });
+      optionsEl.append(label);
+    });
+    wrap.append(optionsEl);
+    scoreCard.append(wrap);
+  });
+
+  saveBtn.addEventListener('click', () => {
+    const points = examPointsFor(exam.scores);
+    exam.result = {
+      part: exam.part,
+      itemId: exam.itemId,
+      title: item ? item.title : 'Aufgabe',
+      points,
+      max: EXAM_MAX_POINTS,
+      percent: Math.round((points / EXAM_MAX_POINTS) * 100),
+      passed: points >= EXAM_PASS_POINTS,
+      scores: { ...exam.scores },
+      at: new Date().toISOString(),
+    };
+    exam.saved = true;
+    state.examHistory.unshift(normalizeExamRecord(exam.result));
+    state.examHistory = state.examHistory.slice(0, 20);
+    saveState();
+    renderExam();
+  });
+
+  scoreCard.append(totalEl, el('div', { class: 'row' }, saveBtn), msgEl);
+
+  examRoot.append(scoreCard);
+  if (item) {
+    examRoot.append(
+      el(
+        'div',
+        { class: 'card' },
+        el('h3', {}, exam.part === 't2' ? 'Lesetext' : 'Aufgabe'),
+        el('div', { class: 'exam-text' }, item.body)
+      )
+    );
+  }
+  updateSummary();
+}
+
+/* Gespeichertes Ergebnis */
+function renderExamSaved(exam) {
+  const cfg = EXAM_PARTS[exam.part];
+  const item = examItem(exam);
+  const r = exam.result || normalizeExamRecord(exam.result);
+  examRoot.textContent = '';
+
+  const card = el(
+    'div',
+    { class: 'card' },
+    el('p', { class: 'eyebrow' }, `Prüfungssimulation · ${cfg.label}`),
+    el('h2', {}, r.title),
+    el(
+      'div',
+      { class: 'exam-score-result' + (r.passed ? '' : ' fail') },
+      `${r.points} von ${r.max} Punkten (${r.percent} %) · ${r.passed ? 'bestanden' : 'nicht bestanden'} (Grenze: ${EXAM_PASS_POINTS} Punkte)`
+    ),
+    el('h3', {}, 'Deine Bewertung'),
+    el(
+      'ul',
+      { class: 'checks' },
+      EXAM_CRITERIA.map((c) => {
+        const opt = c.options.find((o) => o[0] === (r.scores && r.scores[c.key]));
+        return el(
+          'li',
+          {},
+          el('span', {}, `${c.title}: ${opt ? `${opt[0]} – ${opt[1]} ${opt[1] === 1 ? 'Punkt' : 'Punkte'}` : 'nicht bewertet'}`)
+        );
+      })
+    ),
+    el('p', { class: 'hint' }, 'Das ist deine Selbsteinschätzung, keine offizielle Bewertung.'),
+    el(
+      'div',
+      { class: 'row' },
+      item
+        ? el(
+            'button',
+            {
+              type: 'button',
+              class: 'btn primary',
+              onclick: () => {
+                const part = exam.part;
+                const id = exam.itemId;
+                cancelExam();
+                if (part === 't2') openTextPractice(id);
+                else openTaskPractice(id);
+              },
+            },
+            'Zur Übung mit Modellantwort'
+          )
+        : null,
+      el(
+        'button',
+        {
+          type: 'button',
+          class: 'btn',
+          onclick: () => {
+            cancelExam();
+            renderExam();
+          },
+        },
+        'Neue Prüfung'
+      )
+    )
+  );
+  examRoot.append(card);
+}
+
+renderExam();
+
 /* ---------- Android Zurück-Taste ---------- */
 /* Gibt true zurück, wenn die App die Taste verarbeitet hat. false = auf der Hauptliste (App beenden). */
 function handleAndroidBack() {
@@ -2971,7 +3593,16 @@ function handleAndroidBack() {
     closePrepToList();
     return true;
   }
-  // Teil-2-Liste, Teil-3-Liste und Fortschritt: zurück zur Hauptliste (Teil 1).
+  if (currentViewName === 'exam') {
+    if (state.exam) {
+      if (!state.exam.saved && !window.confirm('Prüfung abbrechen? Der Versuch wird nicht gespeichert.')) return true;
+      cancelExam();
+      renderExam();
+      return true;
+    }
+    // Startseite der Prüfung: zurück zur Hauptliste (Teil 1).
+  }
+  // Teil-2-Liste, Teil-3-Liste, Prüfung und Fortschritt: zurück zur Hauptliste (Teil 1).
   pauseAllTimers();
   state.editingTopicId = null;
   state.editing.texts = null;

@@ -5,6 +5,7 @@ A small offline trainer for the oral telc B2 exam (Prüfung Mündlich): Teil 1, 
 - **Teil 1** – talk about a topic: 7 start topics, redemittel, notes, 1.5-minute timer, self-check, and your own model answer.
 - **Teil 2** – discuss a text: 66 texts in exam style, 1-minute opinion timer, 5-minute discussion timer, phrase cards, and a model answer dialogue for every text.
 - **Teil 3** – plan together: 66 planning tasks, 5-minute timer, phrase cards, and a model answer dialogue for every task.
+- **Exam simulation (Prüfung tab)** – starts a random Teil 2 text or Teil 3 task with strict timers that cannot be paused: 20 minutes preparation, then 1 minute opinion and 5 minutes discussion (Teil 2) or 5 minutes planning (Teil 3). After the time is up you score yourself with the four telc criteria (Ausdrucksfähigkeit, Aufgabenbewältigung, Formale Richtigkeit, Aussprache und Intonation; 25 points in total). Past attempts are listed on the start screen.
 - **German TTS playback (Teil 2 and Teil 3)** – the model answer shows as an A/B dialogue. Play the whole dialogue with two German voices (A and B), play one line, or change the speed (0.7× to 1.15×). It works offline with the phone's built-in text-to-speech voices.
 - **Shadowing mode** – choose your role (A or B). The app speaks the partner's lines only, then stops for a timed pause so you can say your line aloud. It continues with the next partner line, and you can skip the wait or stop at any time.
 - **Preparation timer** – 20 minutes before Teil 1, 2, or 3, with a notes field ("Mein Plan").
