@@ -1004,6 +1004,7 @@ function loadState() {
         state.examHistory = Array.isArray(parsed.examHistory)
           ? parsed.examHistory.map(normalizeExamRecord).filter(Boolean)
           : [];
+        state.exam = normalizeActiveExam(parsed.exam);
         saveState();
         return;
       }
@@ -1021,7 +1022,14 @@ function saveState() {
   try {
     localStorage.setItem(
       STORAGE_KEY,
-      JSON.stringify({ dataVersion: DATA_VERSION, topics: state.topics, texts: state.texts, tasks: state.tasks, examHistory: state.examHistory })
+      JSON.stringify({
+        dataVersion: DATA_VERSION,
+        topics: state.topics,
+        texts: state.texts,
+        tasks: state.tasks,
+        examHistory: state.examHistory,
+        exam: serializeActiveExam(),
+      })
     );
   } catch (err) {
     console.warn('Speichern fehlgeschlagen.', err);
@@ -3098,6 +3106,37 @@ function normalizeExamRecord(raw) {
   };
 }
 
+/* Laufende oder noch nicht bewertete Prüfung speichern und wiederherstellen.
+   Die Startzeit bleibt erhalten, damit der strenge Timer beim Neustart weiterläuft. */
+function serializeActiveExam() {
+  const e = state.exam;
+  if (!e || e.saved) return null;
+  return {
+    part: e.part,
+    itemId: e.itemId,
+    startedAt: e.startedAt,
+    notes: typeof e.notes === 'string' ? e.notes : '',
+    scores: e.scores && typeof e.scores === 'object' ? e.scores : {},
+  };
+}
+
+function normalizeActiveExam(raw) {
+  const e = raw && typeof raw === 'object' ? raw : null;
+  if (!e) return null;
+  if (e.part !== 't2' && e.part !== 't3') return null;
+  const startedAt = Number(e.startedAt);
+  if (!Number.isFinite(startedAt) || startedAt <= 0) return null;
+  return {
+    part: e.part,
+    itemId: typeof e.itemId === 'string' ? e.itemId : '',
+    startedAt,
+    notes: typeof e.notes === 'string' ? e.notes : '',
+    scores: e.scores && typeof e.scores === 'object' ? e.scores : {},
+    saved: false,
+    result: null,
+  };
+}
+
 function examItems(part) {
   return state[EXAM_PARTS[part].listKey] || [];
 }
@@ -3148,6 +3187,7 @@ function cancelExam() {
   stopExamTick();
   state.exam = null;
   examTimerRefs = null;
+  saveState();
 }
 
 function examOnTick() {
@@ -3371,7 +3411,9 @@ function renderExamRun(exam, prog) {
     });
     notes.value = exam.notes || '';
     notes.addEventListener('input', () => {
-      if (state.exam) state.exam.notes = notes.value;
+      if (!state.exam) return;
+      state.exam.notes = notes.value;
+      saveState();
     });
     cards.push(el('div', { class: 'card' }, el('h3', {}, 'Notizen'), el('p', { class: 'hint' }, 'Nur für die Vorbereitung.'), notes));
   } else {
@@ -3450,6 +3492,7 @@ function renderExamScore(exam) {
       radio.addEventListener('change', () => {
         if (!radio.checked) return;
         exam.scores[c.key] = letter;
+        saveState();
         optionsEl.querySelectorAll('.exam-option').forEach((o) => o.classList.remove('selected'));
         label.classList.add('selected');
         updateSummary();
@@ -3622,4 +3665,11 @@ renderRedemittel();
 textCollection.render();
 taskCollection.render();
 renderProgress();
-showView('t1-list');
+renderExam();
+if (state.exam) {
+  // Gespeicherte Prüfung wieder öffnen: richtige Phase und weiterlaufende Zeit.
+  showView('exam');
+  if (!state.exam.saved && !examProgress(state.exam, Date.now()).done) startExamTick();
+} else {
+  showView('t1-list');
+}
